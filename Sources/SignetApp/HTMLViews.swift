@@ -21,7 +21,10 @@ struct HTMLSource: NSViewRepresentable {
         editor.isContinuousSpellCheckingEnabled = false
         editor.allowsUndo = true
         editor.textContainerInset = NSSize(width: 11, height: 12)
-        editor.font = NSFont(name: "JetBrainsMono-Regular", size: 12) ?? .monospacedSystemFont(ofSize: 12, weight: .regular)
+        guard let font = NSFont(name: "JetBrainsMono-Regular", size: 12) else {
+            fatalError("The app bundle has no JetBrainsMono-Regular font. Build Signet with Scripts/build-app.sh.")
+        }
+        editor.font = font
         editor.drawsBackground = false
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -60,6 +63,7 @@ struct HTMLPreview: NSViewRepresentable {
         configuration.websiteDataStore = .nonPersistent()
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
+        view.allowsLinkPreview = false
         view.setAccessibilityLabel("Signature preview")
         return view
     }
@@ -68,10 +72,11 @@ struct HTMLPreview: NSViewRepresentable {
         let scheme = dark ? "dark" : "light"
         let ground = dark ? "#161C2C" : "#ffffff"
         let ink = dark ? "#F4F6FC" : "#141A30"
-        let images = remoteImages ? "data: https: http:" : "data:"
+        let images = remoteImages ? "data: https:" : "data:"
         let content = """
         <!doctype html>
         <meta charset="utf-8">
+        <meta http-equiv="x-dns-prefetch-control" content="off">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src \(images); style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
@@ -91,7 +96,8 @@ struct HTMLPreview: NSViewRepresentable {
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
-            let isDocumentLoad = action.navigationType == .other && action.request.url?.absoluteString == "about:blank"
+            let isDocumentLoad = action.targetFrame?.isMainFrame == true && action.navigationType == .other
+                && action.request.url?.absoluteString == "about:blank"
             decisionHandler(isDocumentLoad ? .allow : .cancel)
         }
     }

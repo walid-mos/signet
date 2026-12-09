@@ -6,7 +6,7 @@
     <key>CFBundleDisplayName</key><string>Signet</string>
     <key>CFBundleExecutable</key><string>Signet</string>
     <key>CFBundleIconFile</key><string>Signet</string>
-    <key>CFBundleIdentifier</key><string>app.signet.mail-signatures</string>
+    <key>CFBundleIdentifier</key><string>io.github.walid-mos.signet</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>Signet</string>
     <key>CFBundlePackageType</key><string>APPL</string>

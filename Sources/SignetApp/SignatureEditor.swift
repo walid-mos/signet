@@ -77,15 +77,21 @@ struct SignatureEditor: View {
                 .background(palette.dangerTint, in: RoundedRectangle(cornerRadius: 4))
                 .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(palette.danger.opacity(0.35)) }
             }
-            // One layout that switches, unlike ViewThatFits, keeps a single text view and web view alive.
-            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-                                 : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
-            layout {
-                source.frame(minWidth: stacked ? nil : 220)
-                preview.frame(minWidth: stacked ? nil : 300)
+            if let html = Binding($draft.html) {
+                // Switching layouts keeps the same text view and web view alive.
+                let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                                     : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+                layout {
+                    source(html).frame(minWidth: stacked ? nil : 220)
+                    preview(html.wrappedValue).frame(minWidth: stacked ? nil : 300)
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                .onGeometryChange(for: Bool.self) { $0.size.width < 220 + 12 + 300 } action: { stacked = $0 }
+            } else {
+                Text("Edit this signature’s content in Mail. You can rename it or change its account assignments here.")
+                    .foregroundStyle(palette.muted)
+                Spacer()
             }
-            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-            .onGeometryChange(for: Bool.self) { $0.size.width < 220 + 12 + 300 } action: { stacked = $0 }
         }
         .padding(.horizontal, 24)
         .padding(.top, 39)
@@ -137,11 +143,11 @@ struct SignatureEditor: View {
         .background(palette.surface)
     }
 
-    private var source: some View {
+    private func source(_ html: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             SectionLabel(title: "HTML source", palette: palette)
                 .frame(height: 28)
-            HTMLSource(text: $draft.html, palette: palette)
+            HTMLSource(text: html, palette: palette)
                 .background(palette.canvas)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(palette.line).allowsHitTesting(false) }
@@ -149,7 +155,7 @@ struct SignatureEditor: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var preview: some View {
+    private func preview(_ html: String) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 7) {
                 SectionLabel(title: "Preview", palette: palette)
@@ -180,7 +186,7 @@ struct SignatureEditor: View {
                 .help("Preview settings")
             }
             .frame(height: 28)
-            HTMLPreview(html: draft.html, dark: theme == .dark, remoteImages: remoteImages)
+            HTMLPreview(html: html, dark: theme == .dark, remoteImages: remoteImages)
                 .frame(maxWidth: width == .mobile ? 275 : .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 5))
                 .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(palette.line).allowsHitTesting(false) }
@@ -193,6 +199,6 @@ struct SignatureEditor: View {
     }
 
     private func previewIcon(_ name: String) -> NSImage {
-        NSImage.signetIcon(name, size: 14) ?? NSImage(size: .zero)
+        NSImage.signetIcon(name, size: 14)
     }
 }

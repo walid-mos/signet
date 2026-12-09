@@ -9,9 +9,10 @@ struct WorkspaceView: View {
     var body: some View {
         @Bindable var model = model
         Group {
-            if let error = model.loadError {
-                unavailable(error)
-            } else if model.snapshot != nil {
+            switch model.loadState {
+            case .failed(let error, let needsAccess):
+                unavailable(error, needsAccess: needsAccess)
+            case .loaded:
                 HStack(spacing: 0) {
                     sidebar.frame(width: 223)
                     divider
@@ -19,7 +20,7 @@ struct WorkspaceView: View {
                     divider
                     detail
                 }
-            } else {
+            case .loading:
                 ProgressView("Reading Mail signatures…").frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -52,12 +53,12 @@ struct WorkspaceView: View {
                     .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
             }
         }
-        .task { if model.snapshot == nil { model.load() } }
+        .task { if case .loading = model.loadState { model.load() } }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { _ in
             model.mailDidTerminate()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if model.snapshot == nil, model.loadError != nil { model.load() }
+            if case .failed = model.loadState { model.load() }
         }
         .sheet(item: $model.prompt) { prompt in
             confirmation(prompt)
@@ -226,20 +227,25 @@ struct WorkspaceView: View {
         }
     }
 
-    private func unavailable(_ error: String) -> some View {
+    private func unavailable(_ error: String, needsAccess: Bool) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            SignetIcon(name: "lock-keyhole", size: 26).foregroundStyle(palette.accent)
+            SignetIcon(name: needsAccess ? "lock-keyhole" : "circle-exclamation-point", size: 26)
+                .foregroundStyle(palette.accent)
             Text("Signet couldn’t read Mail").font(.jakarta(30, "Bold")).accessibilityAddTraits(.isHeader)
-            Text("Give Signet Full Disk Access in System Settings to read Apple Mail signatures and account names.")
-                .foregroundStyle(palette.muted)
+            if needsAccess {
+                Text("Give Signet Full Disk Access in System Settings to read Apple Mail signatures and account names.")
+                    .foregroundStyle(palette.muted)
+            }
             Text(error).font(.jakarta(12)).foregroundStyle(palette.danger).textSelection(.enabled)
             HStack(spacing: 8) {
-                Button("Open System Settings") {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
-                        NSWorkspace.shared.open(url)
+                if needsAccess {
+                    Button("Open System Settings") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                            NSWorkspace.shared.open(url)
+                        }
                     }
+                    .buttonStyle(SignetButtonStyle(palette: palette, tone: .hot))
                 }
-                .buttonStyle(SignetButtonStyle(palette: palette, tone: .hot))
                 Button("Try again") { model.load() }.buttonStyle(SignetButtonStyle(palette: palette))
             }
             Spacer()

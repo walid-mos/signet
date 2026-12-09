@@ -10,25 +10,34 @@ public struct MailAccount: Identifiable, Sendable {
 public struct MailSignature: Identifiable, Equatable, Sendable {
     public let id: String
     public var name: String
-    public var html: String
+    enum Content: Equatable, Sendable {
+        case html(String)
+        case originalMIME(Data)
+    }
+
+    private(set) var content: Content
+    public var html: String? {
+        get { if case .html(let html) = content { html } else { nil } }
+        set { if case .html = content, let newValue { content = .html(newValue) } }
+    }
     public var accountIDs: Set<String>
     public var matchesDefaultFont: Bool
 
     public init(name: String, html: String, accountIDs: Set<String>) {
-        self.init(id: UUID().uuidString, name: name, html: html, accountIDs: accountIDs, matchesDefaultFont: false)
+        self.init(id: UUID().uuidString, name: name, content: .html(html), accountIDs: accountIDs, matchesDefaultFont: false)
     }
 
-    init(id: String, name: String, html: String, accountIDs: Set<String>, matchesDefaultFont: Bool) {
+    init(id: String, name: String, content: Content, accountIDs: Set<String>, matchesDefaultFont: Bool) {
         self.id = id
         self.name = name
-        self.html = html
+        self.content = content
         self.accountIDs = accountIDs
         self.matchesDefaultFont = matchesDefaultFont
     }
 
     public var isComplete: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && html?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != true
     }
 }
 
@@ -44,7 +53,7 @@ public struct MailStoreError: LocalizedError {
 }
 
 struct SignatureMessage {
-    let html: String
+    let content: MailSignature.Content
     let messageID: String?
 
     init(data: Data) throws {
@@ -66,6 +75,12 @@ struct SignatureMessage {
             }
         }
         messageID = headers["message-id"]
+        let mediaType = headers["content-type"]?.split(separator: ";").first?
+            .trimmingCharacters(in: .whitespaces).lowercased()
+        guard mediaType == "text/html" else {
+            content = .originalMIME(data)
+            return
+        }
         let body = data[separator.upperBound...]
         let bytes: Data
         switch headers["content-transfer-encoding"]?.lowercased() {
@@ -88,11 +103,11 @@ struct SignatureMessage {
         guard let decoded = String(data: bytes, encoding: stringEncoding) else {
             throw MailStoreError("The signature uses an unreadable character encoding.")
         }
-        html = decoded.replacingOccurrences(of: "\r\n", with: "\n")
+        content = .html(decoded.replacingOccurrences(of: "\r\n", with: "\n"))
     }
 
-    static func encode(_ signature: MailSignature, messageID: String?, mailVersion: String) -> Data {
-        let html = signature.html.replacingOccurrences(of: "\r\n", with: "\n")
+    static func encode(html source: String, id: String, messageID: String?, mailVersion: String) -> Data {
+        let html = source.replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
         let ascii = html.utf8.allSatisfy { $0 == 9 || $0 == 10 || (32...126).contains($0) }
         let lines = html.components(separatedBy: "\n")
@@ -104,7 +119,7 @@ struct SignatureMessage {
         Content-Transfer-Encoding: \(transfer)
         Content-Type: text/html;
         \tcharset=\(charset)
-        Message-Id: \(messageID ?? "<\(signature.id)>")
+        Message-Id: \(messageID ?? "<\(id)>")
         Mime-Version: 1.0 (\(mailVersion))
         """
         return Data((header + "\n\n" + body).utf8)

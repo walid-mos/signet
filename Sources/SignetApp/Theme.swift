@@ -36,11 +36,13 @@ extension Font {
 
 extension NSImage {
     /// A Lucide icon from the bundle's Icons folder, as a template image, read from disk once per name and size.
-    @MainActor static func signetIcon(_ name: String, size: CGFloat) -> NSImage? {
+    @MainActor static func signetIcon(_ name: String, size: CGFloat) -> NSImage {
         let key = "\(name)@\(size)"
         if let icon = iconCache[key] { return icon }
         guard let url = Bundle.main.url(forResource: name, withExtension: "svg", subdirectory: "Icons"),
-              let icon = NSImage(contentsOf: url) else { return nil }
+              let icon = NSImage(contentsOf: url) else {
+            fatalError("The app bundle has no readable Icons/\(name).svg. Build Signet with Scripts/build-app.sh.")
+        }
         icon.size = NSSize(width: size, height: size)
         icon.isTemplate = true
         iconCache[key] = icon
@@ -55,14 +57,12 @@ struct SignetIcon: View {
     var size: CGFloat = 15
 
     var body: some View {
-        if let image = NSImage.signetIcon(name, size: size) {
-            Image(nsImage: image)
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .frame(width: size, height: size)
-                .accessibilityHidden(true)
-        }
+        Image(nsImage: NSImage.signetIcon(name, size: size))
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }
 

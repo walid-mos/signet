@@ -18,14 +18,16 @@ done
 lipo -create "$staging/Signet-arm64" "$staging/Signet-x86_64" -output "$contents/MacOS/Signet"
 cp Scripts/Info.plist "$contents/Info.plist"
 ditto Resources "$contents/Resources"
+cp LICENSE "$contents/Resources/"
 swift Scripts/MakeIcon.swift "$staging/Signet.iconset"
 iconutil -c icns "$staging/Signet.iconset" -o "$contents/Resources/Signet.icns"
-codesign --force --sign - "$app"
+codesign --force --options runtime --sign - "$app"
 codesign --verify --strict "$app"
 ln -s /Applications "$volume/Applications"
 hdiutil create -quiet -volname Signet -srcfolder "$volume" -format UDZO "$staging/Signet.dmg"
 hdiutil verify "$staging/Signet.dmg"
 mkdir -p dist
+rm -rf dist/Signet.app
 ditto "$app" dist/Signet.app
 mv -f "$staging/Signet.dmg" dist/Signet.dmg
 printf '%s\n' "$PWD/dist/Signet.dmg"

@@ -38,18 +38,24 @@ final class WorkspaceModel {
         case idle
         case closing(Operation, UUID)
     }
+    enum LoadState {
+        case loading
+        case loaded(MailSnapshot)
+        /// `needsAccess` is true when macOS denied a read, which Full Disk Access resolves.
+        case failed(String, needsAccess: Bool)
+    }
 
     private let store = MailStore()
     private var original: MailSignature?
-    private(set) var snapshot: MailSnapshot?
+    private(set) var loadState = LoadState.loading
     private(set) var scope = Scope.all
     private(set) var writeState = WriteState.idle
     var draft: MailSignature?
     var prompt: Prompt?
-    private(set) var loadError: String?
     private(set) var writeError: String?
     private(set) var notice: String?
 
+    private var snapshot: MailSnapshot? { if case .loaded(let snapshot) = loadState { snapshot } else { nil } }
     var accounts: [MailAccount] { snapshot?.accounts ?? [] }
     var signatures: [MailSignature] { snapshot?.signatures ?? [] }
     var isBusy: Bool { if case .idle = writeState { false } else { true } }
@@ -72,12 +78,13 @@ final class WorkspaceModel {
     }
 
     func load(selecting id: String? = nil) {
-        loadError = nil
         do {
-            snapshot = try store.load()
+            loadState = .loaded(try store.load())
             if case .account = scope, currentAccount == nil { scope = .all }
             select(visibleSignatures.first { $0.id == id } ?? visibleSignatures.first)
-        } catch { loadError = error.localizedDescription }
+        } catch {
+            loadState = .failed(error.localizedDescription, needsAccess: Self.deniesAccess(error))
+        }
     }
 
     func navigate(to destination: Destination) {
@@ -92,18 +99,19 @@ final class WorkspaceModel {
     func confirm(_ prompt: Prompt) {
         switch prompt {
         case .discard(let destination): move(to: destination)
-        case .write(let operation, _): begin(operation, confirmed: true)
+        case .write(let operation, let quitMail):
+            begin(operation, confirmedToQuit: quitMail)
         }
     }
 
     func save() {
         guard let draft, canSave else { return }
-        begin(.save(draft, original), confirmed: false)
+        begin(.save(draft, original))
     }
 
     func delete() {
         guard let original else { return }
-        begin(.delete(original), confirmed: false)
+        begin(.delete(original))
     }
 
     func mailDidTerminate() {
@@ -148,12 +156,15 @@ final class WorkspaceModel {
         draft = signature
     }
 
-    /// A delete always asks first; a save asks only when Mail has to quit.
-    private func begin(_ operation: Operation, confirmed: Bool) {
+    private func begin(_ operation: Operation, confirmedToQuit: Bool? = nil) {
         guard !isBusy else { return }
         let mail = runningMail
-        let asks = if case .delete = operation { true } else { !mail.isEmpty }
-        guard confirmed || !asks else {
+        if confirmedToQuit == false, !mail.isEmpty {
+            writeError = "Mail opened while Signet was asking. Try again to confirm quitting Mail."
+            return
+        }
+        let needsDeleteConfirmation = if case .delete = operation { confirmedToQuit == nil } else { false }
+        if needsDeleteConfirmation || (confirmedToQuit == nil && !mail.isEmpty) {
             prompt = .write(operation, quitMail: !mail.isEmpty)
             return
         }
@@ -207,6 +218,14 @@ final class WorkspaceModel {
             }
         } catch {
             writeError = error.localizedDescription
+        }
+    }
+
+    private static func deniesAccess(_ error: Error) -> Bool {
+        switch error {
+        case let error as CocoaError: error.code == .fileReadNoPermission
+        case let error as POSIXError: error.code == .EPERM || error.code == .EACCES
+        default: false
         }
     }
 

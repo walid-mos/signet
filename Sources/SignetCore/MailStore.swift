@@ -89,9 +89,8 @@ public struct MailStore {
     }
 
     private func readPlist<T>(at url: URL) throws -> T? {
-        let data: Data
-        do { data = try Data(contentsOf: url) }
-        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
+        guard try regularFileStatus(at: url) != nil else { return nil }
+        let data = try Data(contentsOf: url)
         guard let value = try PropertyListSerialization.propertyList(from: data, format: nil) as? T else {
             throw MailStoreError("\(url.lastPathComponent) has an unrecognized format.")
         }
@@ -115,7 +114,9 @@ public struct MailStore {
     }
 
     private func message(at url: URL) throws -> SignatureMessage {
-        do { return try SignatureMessage(data: Data(contentsOf: url)) }
+        _ = try regularFileStatus(at: url)
+        let data = try Data(contentsOf: url)
+        do { return try SignatureMessage(data: data) }
         catch { throw MailStoreError("Could not read \(url.lastPathComponent). \(error.localizedDescription)") }
     }
 
@@ -124,11 +125,11 @@ public struct MailStore {
         guard let name = record["SignatureName"] as? String else {
             throw MailStoreError("A Mail signature has no name.")
         }
-        let html = try message(at: Self.bodyURL(id: id, in: directory)).html
+        let content = try message(at: Self.bodyURL(id: id, in: directory)).content
         let assigned = map.compactMap { key, value in
             (value["Signatures"] as? [String])?.contains(id) == true ? key : nil
         }
-        return MailSignature(id: id, name: name, html: html, accountIDs: Set(assigned),
+        return MailSignature(id: id, name: name, content: content, accountIDs: Set(assigned),
                              matchesDefaultFont: (record["SignatureIsRich"] as? Bool) == false)
     }
 
@@ -172,10 +173,16 @@ public struct MailStore {
                 record["SignatureName"] = draft.name
                 record["SignatureIsRich"] = !draft.matchesDefaultFont
                 if let position { records[position] = record } else { records.append(record) }
-                if stored == nil || draft.html != original?.html {
-                    let messageID = try stored == nil ? nil : message(at: bodyURL).messageID
-                    changes.append(Change(url: bodyURL, replacement: SignatureMessage.encode(
-                        draft, messageID: messageID, mailVersion: "Mac OS X Mail \(mailVersion)")))
+                if stored == nil || draft.content != original?.content {
+                    let body: Data
+                    switch draft.content {
+                    case .originalMIME(let originalBytes): body = originalBytes
+                    case .html(let html):
+                        let messageID = try stored == nil ? nil : message(at: bodyURL).messageID
+                        body = SignatureMessage.encode(html: html, id: id, messageID: messageID,
+                                                       mailVersion: "Mac OS X Mail \(mailVersion)")
+                    }
+                    changes.append(Change(url: bodyURL, replacement: body))
                 }
             } else if let position {
                 records.remove(at: position)
@@ -187,7 +194,7 @@ public struct MailStore {
         }
         var mapChanged = false
         for (key, var entry) in map {
-            guard let ids = entry["Signatures"] as? [String] else {
+            guard let ids = (entry["Signatures"] ?? [String]()) as? [String] else {
                 throw MailStoreError("Mail's account map contains an invalid signature list.")
             }
             let shouldAssign = draft?.accountIDs.contains(key) == true
@@ -217,7 +224,7 @@ public struct MailStore {
             let content = try Data(contentsOf: change.url)
             let directory = backup.appendingPathComponent(String(index))
             try files.createDirectory(at: directory, withIntermediateDirectories: false)
-            try files.copyItem(at: change.url, to: directory.appendingPathComponent(change.url.lastPathComponent))
+            try content.write(to: directory.appendingPathComponent(change.url.lastPathComponent))
             originals.append((content, info))
         }
         try plistData(changes.map { $0.url.path }).write(to: backup.appendingPathComponent("Paths.plist"), options: .atomic)
@@ -262,7 +269,7 @@ public struct MailStore {
             try data.write(to: url, options: .atomic)
             if let attributes {
                 guard chmod(url.path, attributes.st_mode & 0o777) == 0,
-                      chflags(url.path, attributes.st_flags) == 0 else { throw posixError() }
+                      chflags(url.path, attributes.st_flags & UInt32(UF_SETTABLE)) == 0 else { throw posixError() }
             }
         } else {
             do { try files.removeItem(at: url) }
