@@ -1,0 +1,230 @@
+import AppKit
+import SignetCore
+import SwiftUI
+
+@MainActor @Observable
+final class WorkspaceModel {
+    enum Scope: Hashable { case all, account(String) }
+    enum Destination { case scope(Scope), signature(MailSignature), new, reload }
+    enum Operation { case save(MailSignature, MailSignature?), delete(MailSignature) }
+    enum Prompt: Identifiable {
+        case discard(Destination)
+        case write(Operation, quitMail: Bool)
+        var id: String {
+            switch self {
+            case .discard: "discard"
+            case .write(.delete, _): "delete"
+            case .write(.save, _): "save"
+            }
+        }
+        var title: String {
+            switch self {
+            case .discard: "Discard your changes?"
+            case .write(.delete(let signature), _): "Delete \(signature.name)?"
+            case .write(.save, _): "Quit Mail to save?"
+            }
+        }
+        var detail: String {
+            switch self {
+            case .discard: "Your unsaved edits will be lost."
+            case .write(.delete, let quit):
+                "The signature will be removed from Mail and its assigned accounts." + (quit ? " Signet will quit and reopen Mail." : "")
+            case .write(.save, _): "Signet will quit Mail, save the signature, then reopen Mail."
+            }
+        }
+        var action: String {
+            switch self {
+            case .discard: "Discard changes"
+            case .write(.delete, _): "Delete signature"
+            case .write(.save, _): "Quit Mail and save"
+            }
+        }
+    }
+    enum WriteState {
+        case idle
+        case closing(Operation, UUID)
+        case writing
+    }
+
+    private let store = MailStore()
+    private var original: MailSignature?
+    private(set) var snapshot: MailSnapshot?
+    private(set) var scope = Scope.all
+    private(set) var writeState = WriteState.idle
+    var draft: MailSignature?
+    var prompt: Prompt?
+    private(set) var loadError: String?
+    private(set) var writeError: String?
+    private(set) var notice: String?
+
+    var accounts: [MailAccount] { snapshot?.accounts ?? [] }
+    var signatures: [MailSignature] { snapshot?.signatures ?? [] }
+    var isBusy: Bool { if case .idle = writeState { false } else { true } }
+    var isDirty: Bool { draft != original }
+    var isExisting: Bool { original != nil }
+    var canSave: Bool {
+        guard let draft else { return false }
+        return isDirty && !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !draft.html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    var currentAccount: MailAccount? {
+        guard case .account(let id) = scope else { return nil }
+        return accounts.first { $0.id == id }
+    }
+    var visibleSignatures: [MailSignature] {
+        guard case .account(let id) = scope else { return signatures }
+        return signatures.filter { $0.accountIDs.contains(id) }
+    }
+
+    func load() {
+        loadError = nil
+        do {
+            snapshot = try store.load()
+            if case .account = scope, currentAccount == nil { scope = .all }
+            select(visibleSignatures.first)
+        } catch { loadError = error.localizedDescription }
+    }
+
+    func navigate(to destination: Destination) {
+        switch destination {
+        case .scope(let value) where scope == value: return
+        case .signature(let value) where draft?.id == value.id: return
+        default: break
+        }
+        if isDirty { prompt = .discard(destination) } else { move(to: destination) }
+    }
+
+    func confirm(_ prompt: Prompt) {
+        switch prompt {
+        case .discard(let destination): move(to: destination)
+        case .write(let operation, _): begin(operation, mayCloseMail: true)
+        }
+    }
+
+    func save() {
+        guard let draft, canSave else { return }
+        let operation = Operation.save(draft, original)
+        if mailIsRunning { prompt = .write(operation, quitMail: true) }
+        else { begin(operation, mayCloseMail: false) }
+    }
+
+    func delete() {
+        guard let original else { return }
+        prompt = .write(.delete(original), quitMail: mailIsRunning)
+    }
+
+    func mailDidTerminate() {
+        guard case .closing(let operation, _) = writeState, !mailIsRunning else { return }
+        perform(operation, reopen: true)
+    }
+
+    func clearNotice() { notice = nil }
+
+    private var runningMail: [NSRunningApplication] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.mail").filter { !$0.isTerminated }
+    }
+    private var mailIsRunning: Bool { !runningMail.isEmpty }
+
+    private func move(to destination: Destination) {
+        writeError = nil
+        notice = nil
+        switch destination {
+        case .scope(let scope):
+            self.scope = scope
+            select(visibleSignatures.first)
+        case .signature(let signature): select(signature)
+        case .reload: load()
+        case .new:
+            let name = NSFullUserName()
+            let email = currentAccount?.email ?? ""
+            let contact = email.isEmpty ? "" : "\n  <div>\(Self.escape(email))</div>"
+            let html = """
+            <body>
+            <div style="font: 14px/1.5 -apple-system, Arial, sans-serif">
+              <strong>\(Self.escape(name.isEmpty ? "Your name" : name))</strong>\(contact)
+            </div>
+            </body>
+            """
+            original = nil
+            draft = MailSignature(name: "Untitled signature", html: html, accountIDs: Set([currentAccount?.id].compactMap { $0 }))
+        }
+    }
+
+    private func select(_ signature: MailSignature?) {
+        original = signature
+        draft = signature
+    }
+
+    private func begin(_ operation: Operation, mayCloseMail: Bool) {
+        guard !isBusy else { return }
+        writeError = nil
+        notice = nil
+        let mail = runningMail
+        guard !mail.isEmpty else { perform(operation, reopen: false); return }
+        guard mayCloseMail else { prompt = .write(operation, quitMail: true); return }
+        let token = UUID()
+        writeState = .closing(operation, token)
+        for app in mail where !app.terminate() && !app.isTerminated {
+            writeState = .idle
+            writeError = "Mail refused to quit. Close it in the Dock, then try again."
+            return
+        }
+        mailDidTerminate()
+        Task { [weak self] in
+            try await Task.sleep(for: .seconds(20))
+            guard let self, case .closing(_, let pending) = self.writeState, pending == token else { return }
+            self.writeState = .idle
+            self.writeError = "Mail is still open. Finish any open dialogs in Mail, then try again."
+        }
+    }
+
+    private func perform(_ operation: Operation, reopen: Bool) {
+        guard !mailIsRunning else {
+            writeState = .idle
+            writeError = "Mail reopened before the signature could be saved. Try again."
+            return
+        }
+        writeState = .writing
+        defer {
+            writeState = .idle
+            if reopen {
+                NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: "/System/Applications/Mail.app"),
+                                                   configuration: .init()) { _, error in
+                    if let error {
+                        Task { @MainActor in
+                            let detail = "Could not reopen Mail. \(error.localizedDescription)"
+                            self.writeError = [self.writeError, detail].compactMap { $0 }.joined(separator: "\n")
+                        }
+                    }
+                }
+            }
+        }
+        do {
+            switch operation {
+            case .save(let signature, let original):
+                try store.save(signature, replacing: original)
+                select(signature)
+                notice = "Saved to Mail"
+            case .delete(let signature):
+                try store.delete(signature)
+                select(nil)
+                notice = "Signature deleted"
+            }
+        } catch {
+            writeError = error.localizedDescription
+            return
+        }
+        do {
+            snapshot = try store.load()
+            select(visibleSignatures.first { $0.id == draft?.id } ?? visibleSignatures.first)
+        } catch {
+            loadError = error.localizedDescription
+        }
+    }
+
+    private static func escape(_ value: String) -> String {
+        value.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+    }
+}
