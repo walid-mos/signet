@@ -77,13 +77,15 @@ struct SignatureEditor: View {
                 .background(palette.dangerTint, in: RoundedRectangle(cornerRadius: 4))
                 .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(palette.danger.opacity(0.35)) }
             }
-            if let html = Binding($draft.html) {
+            if let html = draft.html {
                 // Switching layouts keeps the same text view and web view alive.
                 let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
                                      : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
                 layout {
-                    source(html).frame(minWidth: stacked ? nil : 220)
-                    preview(html.wrappedValue).frame(minWidth: stacked ? nil : 300)
+                    // Read through a value, not an unwrapping binding: see `WorkspaceView.detail`.
+                    source(Binding(get: { draft.html ?? html }, set: { draft.html = $0 }))
+                        .frame(minWidth: stacked ? nil : 220)
+                    preview(html).frame(minWidth: stacked ? nil : 300)
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                 .onGeometryChange(for: Bool.self) { $0.size.width < 220 + 12 + 300 } action: { stacked = $0 }

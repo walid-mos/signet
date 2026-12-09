@@ -197,10 +197,13 @@ struct WorkspaceView: View {
     }
 
     @ViewBuilder private var detail: some View {
-        @Bindable var model = model
-        if let draft = Binding($model.draft) {
-            SignatureEditor(draft: draft, model: model, palette: palette)
-                .id(draft.wrappedValue.id)
+        if let draft = model.draft {
+            // SwiftUI still reads this binding while it removes an editor whose signature was deselected,
+            // so it never unwraps `model.draft`, and an outgoing editor cannot write into another signature.
+            let binding = Binding(get: { model.draft ?? draft },
+                                  set: { if model.draft?.id == $0.id { model.draft = $0 } })
+            SignatureEditor(draft: binding, model: model, palette: palette)
+                .id(draft.id)
         } else {
             VStack(alignment: .leading, spacing: 12) {
                 PixelBand(color: palette.accent.opacity(0.16))
