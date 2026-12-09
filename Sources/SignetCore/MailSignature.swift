@@ -15,11 +15,7 @@ public struct MailSignature: Identifiable, Equatable, Sendable {
     public var matchesDefaultFont: Bool
 
     public init(name: String, html: String, accountIDs: Set<String>) {
-        id = UUID().uuidString
-        self.name = name
-        self.html = html
-        self.accountIDs = accountIDs
-        matchesDefaultFont = false
+        self.init(id: UUID().uuidString, name: name, html: html, accountIDs: accountIDs, matchesDefaultFont: false)
     }
 
     init(id: String, name: String, html: String, accountIDs: Set<String>, matchesDefaultFont: Bool) {
@@ -29,19 +25,22 @@ public struct MailSignature: Identifiable, Equatable, Sendable {
         self.accountIDs = accountIDs
         self.matchesDefaultFont = matchesDefaultFont
     }
+
+    public var isComplete: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 }
 
 public struct MailSnapshot: Sendable {
     public let accounts: [MailAccount]
     public let signatures: [MailSignature]
-    public let hasAccountMap: Bool
 }
 
 public struct MailStoreError: LocalizedError {
-    public let message: String
-    public var errorDescription: String? { message }
+    public let errorDescription: String?
 
-    init(_ message: String) { self.message = message }
+    init(_ message: String) { errorDescription = message }
 }
 
 struct SignatureMessage {
@@ -80,11 +79,7 @@ struct SignatureMessage {
         case nil, "7bit", "8bit", "binary": bytes = Data(body)
         default: throw MailStoreError("The signature uses an unsupported MIME transfer encoding.")
         }
-        let charset = headers["content-type"]?.range(of: "charset\\s*=\\s*\"?([^;\"\\s]+)", options: [.regularExpression, .caseInsensitive])
-        let label = charset.flatMap { range in
-            headers["content-type"]?[range].split(separator: "=").last?
-                .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"")))
-        }
+        let label = headers["content-type"]?.firstMatch(of: /charset\s*=\s*"?([^;"\s]+)/.ignoresCase()).map { String($0.1) }
         let encoding = label.map { CFStringConvertIANACharSetNameToEncoding($0 as CFString) }
         guard encoding != kCFStringEncodingInvalidId else {
             throw MailStoreError("The signature uses an unsupported character encoding.")

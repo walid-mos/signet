@@ -1,4 +1,4 @@
-import CSQLite
+import SQLite3
 import Foundation
 
 func readMailAccounts(database: URL, ids: Set<String>) throws -> [MailAccount] {

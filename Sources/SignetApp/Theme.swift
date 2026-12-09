@@ -34,13 +34,28 @@ extension Font {
     static func jetBrains(_ size: CGFloat) -> Font { .custom("JetBrainsMono-Medium", size: size) }
 }
 
+extension NSImage {
+    /// A Lucide icon from the bundle's Icons folder, as a template image, read from disk once per name and size.
+    @MainActor static func signetIcon(_ name: String, size: CGFloat) -> NSImage? {
+        let key = "\(name)@\(size)"
+        if let icon = iconCache[key] { return icon }
+        guard let url = Bundle.main.url(forResource: name, withExtension: "svg", subdirectory: "Icons"),
+              let icon = NSImage(contentsOf: url) else { return nil }
+        icon.size = NSSize(width: size, height: size)
+        icon.isTemplate = true
+        iconCache[key] = icon
+        return icon
+    }
+}
+
+@MainActor private var iconCache: [String: NSImage] = [:]
+
 struct SignetIcon: View {
     let name: String
     var size: CGFloat = 15
 
     var body: some View {
-        if let url = Bundle.main.url(forResource: name, withExtension: "svg", subdirectory: "Icons"),
-           let image = NSImage(contentsOf: url) {
+        if let image = NSImage.signetIcon(name, size: size) {
             Image(nsImage: image)
                 .renderingMode(.template)
                 .resizable()

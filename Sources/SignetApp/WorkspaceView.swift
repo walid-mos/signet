@@ -81,14 +81,13 @@ struct WorkspaceView: View {
             .padding(.bottom, 28)
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
-                    accountRow(.all, title: "All signatures", email: nil, count: model.signatures.count)
+                    accountRow(.all, title: "All signatures", email: nil)
                     SectionLabel(title: "Mail accounts", palette: palette)
                         .padding(.leading, 10)
                         .padding(.top, 19)
                         .padding(.bottom, 3)
                     ForEach(model.accounts) { account in
-                        accountRow(.account(account.id), title: account.name, email: account.email,
-                                   count: model.signatures.filter { $0.accountIDs.contains(account.id) }.count)
+                        accountRow(.account(account.id), title: account.name, email: account.secondaryEmail)
                     }
                     if model.accounts.isEmpty {
                         Text("Open Mail Settings → Signatures to initialize the account list.")
@@ -113,8 +112,9 @@ struct WorkspaceView: View {
         .background(palette.canvas)
     }
 
-    private func accountRow(_ scope: WorkspaceModel.Scope, title: String, email: String?, count: Int) -> some View {
+    private func accountRow(_ scope: WorkspaceModel.Scope, title: String, email: String?) -> some View {
         let selected = model.scope == scope
+        let count = model.signatures(in: scope).count
         return Button {
             model.navigate(to: .scope(scope))
         } label: {
@@ -123,7 +123,7 @@ struct WorkspaceView: View {
                     .foregroundStyle(selected ? palette.accent : palette.muted)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.jakarta(12, selected ? "Bold" : "SemiBold"))
-                    if let email, !email.isEmpty, email != title {
+                    if let email {
                         Text(email).font(.jakarta(10)).foregroundStyle(palette.muted).lineLimit(1).help(email)
                     }
                 }
@@ -169,7 +169,7 @@ struct WorkspaceView: View {
                         Button { model.navigate(to: .signature(signature)) } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(signature.name).font(.jakarta(13, "SemiBold"))
-                                let names = model.accounts.filter { signature.accountIDs.contains($0.id) }.map(\.name)
+                                let names = model.accounts(assignedTo: signature).map(\.name)
                                 Text(names.isEmpty ? "Unassigned" : names.joined(separator: ", "))
                                     .font(.jakarta(11))
                                     .foregroundStyle(palette.muted)

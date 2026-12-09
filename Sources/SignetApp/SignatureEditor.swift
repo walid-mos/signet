@@ -12,6 +12,7 @@ struct SignatureEditor: View {
     @State private var width = PreviewWidth.desktop
     @State private var remoteImages = false
     @State private var showsAccounts = false
+    @State private var stacked = false
     @FocusState private var nameFocused: Bool
 
     var body: some View {
@@ -76,17 +77,15 @@ struct SignatureEditor: View {
                 .background(palette.dangerTint, in: RoundedRectangle(cornerRadius: 4))
                 .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(palette.danger.opacity(0.35)) }
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 12) {
-                    source.frame(minWidth: 220)
-                    preview.frame(minWidth: 300)
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    source
-                    preview
-                }
+            // One layout that switches, unlike ViewThatFits, keeps a single text view and web view alive.
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                                 : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+            layout {
+                source.frame(minWidth: stacked ? nil : 220)
+                preview.frame(minWidth: stacked ? nil : 300)
             }
-            .frame(maxHeight: .infinity)
+            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+            .onGeometryChange(for: Bool.self) { $0.size.width < 220 + 12 + 300 } action: { stacked = $0 }
         }
         .padding(.horizontal, 24)
         .padding(.top, 39)
@@ -96,7 +95,7 @@ struct SignatureEditor: View {
     }
 
     private var accountSummary: String {
-        let assigned = model.accounts.filter { draft.accountIDs.contains($0.id) }
+        let assigned = model.accounts(assignedTo: draft)
         switch assigned.count {
         case 0: return "Assign accounts"
         case 1: return assigned[0].name
@@ -119,8 +118,8 @@ struct SignatureEditor: View {
                             })) {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(account.name).font(.jakarta(12, "SemiBold"))
-                                    if !account.email.isEmpty, account.email != account.name {
-                                        Text(account.email).font(.jakarta(11)).foregroundStyle(palette.muted)
+                                    if let email = account.secondaryEmail {
+                                        Text(email).font(.jakarta(11)).foregroundStyle(palette.muted)
                                     }
                                 }
                             }
@@ -194,10 +193,6 @@ struct SignatureEditor: View {
     }
 
     private func previewIcon(_ name: String) -> NSImage {
-        guard let url = Bundle.main.url(forResource: name, withExtension: "svg", subdirectory: "Icons"),
-              let image = NSImage(contentsOf: url) else { return NSImage(size: .zero) }
-        image.size = NSSize(width: 14, height: 14)
-        image.isTemplate = true
-        return image
+        NSImage.signetIcon(name, size: 14) ?? NSImage(size: .zero)
     }
 }

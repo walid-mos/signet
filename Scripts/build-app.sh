@@ -8,7 +8,7 @@ trap 'rm -rf "$staging"' EXIT
 volume="$staging/volume"
 app="$volume/Signet.app"
 contents="$app/Contents"
-mkdir -p "$contents/MacOS" "$contents/Resources"
+mkdir -p "$contents/MacOS"
 
 for architecture in arm64 x86_64; do
     swift build --configuration release --arch "$architecture"

@@ -10,13 +10,7 @@ final class WorkspaceModel {
     enum Prompt: Identifiable {
         case discard(Destination)
         case write(Operation, quitMail: Bool)
-        var id: String {
-            switch self {
-            case .discard: "discard"
-            case .write(.delete, _): "delete"
-            case .write(.save, _): "save"
-            }
-        }
+        var id: String { action }
         var title: String {
             switch self {
             case .discard: "Discard your changes?"
@@ -43,7 +37,6 @@ final class WorkspaceModel {
     enum WriteState {
         case idle
         case closing(Operation, UUID)
-        case writing
     }
 
     private let store = MailStore()
@@ -62,26 +55,28 @@ final class WorkspaceModel {
     var isBusy: Bool { if case .idle = writeState { false } else { true } }
     var isDirty: Bool { draft != original }
     var isExisting: Bool { original != nil }
-    var canSave: Bool {
-        guard let draft else { return false }
-        return isDirty && !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !draft.html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
+    var canSave: Bool { isDirty && draft?.isComplete == true }
     var currentAccount: MailAccount? {
         guard case .account(let id) = scope else { return nil }
         return accounts.first { $0.id == id }
     }
-    var visibleSignatures: [MailSignature] {
+    var visibleSignatures: [MailSignature] { signatures(in: scope) }
+
+    func signatures(in scope: Scope) -> [MailSignature] {
         guard case .account(let id) = scope else { return signatures }
         return signatures.filter { $0.accountIDs.contains(id) }
     }
 
-    func load() {
+    func accounts(assignedTo signature: MailSignature) -> [MailAccount] {
+        accounts.filter { signature.accountIDs.contains($0.id) }
+    }
+
+    func load(selecting id: String? = nil) {
         loadError = nil
         do {
             snapshot = try store.load()
             if case .account = scope, currentAccount == nil { scope = .all }
-            select(visibleSignatures.first)
+            select(visibleSignatures.first { $0.id == id } ?? visibleSignatures.first)
         } catch { loadError = error.localizedDescription }
     }
 
@@ -97,20 +92,18 @@ final class WorkspaceModel {
     func confirm(_ prompt: Prompt) {
         switch prompt {
         case .discard(let destination): move(to: destination)
-        case .write(let operation, _): begin(operation, mayCloseMail: true)
+        case .write(let operation, _): begin(operation, confirmed: true)
         }
     }
 
     func save() {
         guard let draft, canSave else { return }
-        let operation = Operation.save(draft, original)
-        if mailIsRunning { prompt = .write(operation, quitMail: true) }
-        else { begin(operation, mayCloseMail: false) }
+        begin(.save(draft, original), confirmed: false)
     }
 
     func delete() {
         guard let original else { return }
-        prompt = .write(.delete(original), quitMail: mailIsRunning)
+        begin(.delete(original), confirmed: false)
     }
 
     func mailDidTerminate() {
@@ -155,16 +148,21 @@ final class WorkspaceModel {
         draft = signature
     }
 
-    private func begin(_ operation: Operation, mayCloseMail: Bool) {
+    /// A delete always asks first; a save asks only when Mail has to quit.
+    private func begin(_ operation: Operation, confirmed: Bool) {
         guard !isBusy else { return }
+        let mail = runningMail
+        let asks = if case .delete = operation { true } else { !mail.isEmpty }
+        guard confirmed || !asks else {
+            prompt = .write(operation, quitMail: !mail.isEmpty)
+            return
+        }
         writeError = nil
         notice = nil
-        let mail = runningMail
         guard !mail.isEmpty else { perform(operation, reopen: false); return }
-        guard mayCloseMail else { prompt = .write(operation, quitMail: true); return }
         let token = UUID()
         writeState = .closing(operation, token)
-        for app in mail where !app.terminate() && !app.isTerminated {
+        if mail.contains(where: { !$0.terminate() && !$0.isTerminated }) {
             writeState = .idle
             writeError = "Mail refused to quit. Close it in the Dock, then try again."
             return
@@ -179,17 +177,14 @@ final class WorkspaceModel {
     }
 
     private func perform(_ operation: Operation, reopen: Bool) {
+        writeState = .idle
         guard !mailIsRunning else {
-            writeState = .idle
             writeError = "Mail reopened before the signature could be saved. Try again."
             return
         }
-        writeState = .writing
         defer {
-            writeState = .idle
             if reopen {
-                NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: "/System/Applications/Mail.app"),
-                                                   configuration: .init()) { _, error in
+                NSWorkspace.shared.openApplication(at: MailStore.mailApplication, configuration: .init()) { _, error in
                     if let error {
                         Task { @MainActor in
                             let detail = "Could not reopen Mail. \(error.localizedDescription)"
@@ -203,22 +198,15 @@ final class WorkspaceModel {
             switch operation {
             case .save(let signature, let original):
                 try store.save(signature, replacing: original)
-                select(signature)
                 notice = "Saved to Mail"
+                load(selecting: signature.id)
             case .delete(let signature):
                 try store.delete(signature)
-                select(nil)
                 notice = "Signature deleted"
+                load()
             }
         } catch {
             writeError = error.localizedDescription
-            return
-        }
-        do {
-            snapshot = try store.load()
-            select(visibleSignatures.first { $0.id == draft?.id } ?? visibleSignatures.first)
-        } catch {
-            loadError = error.localizedDescription
         }
     }
 
@@ -227,4 +215,8 @@ final class WorkspaceModel {
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
     }
+}
+
+extension MailAccount {
+    var secondaryEmail: String? { email.isEmpty || email == name ? nil : email }
 }

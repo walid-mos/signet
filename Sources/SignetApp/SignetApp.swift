@@ -6,7 +6,7 @@ struct SignetApp: App {
         Window("Signet", id: "signet") {
             WorkspaceView()
                 .frame(minWidth: 910, minHeight: 610)
-                .font(.custom("PlusJakartaSans-Regular", size: 13))
+                .font(.jakarta(13))
         }
         .defaultSize(width: 1260, height: 780)
         .windowStyle(.hiddenTitleBar)
