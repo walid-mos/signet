@@ -9,7 +9,7 @@ Run `Scripts/build-app.sh` from the repository root. Open `dist/Signet.app`. If 
 
 Use a disposable macOS user with Mail accounts configured, or get the owner’s approval before restarting their Mail and writing to its live store. A temporary signature created in the live store can sync to iCloud.
 
-1. In Signet, compare **All signatures** and the account sidebar with **Mail → Settings → Signatures**. If the account sidebar is empty, open Mail’s Signatures settings, then reload Signet.
+1. In Signet, compare **All signatures** and the account sidebar with **Mail → Settings → Signatures**. If the account sidebar is empty, open Mail’s Signatures settings, then reload Signet. Select each account in turn, including one with no signatures, then each signature: the editor is torn down on every change of selection, and a crash there is not seen while one signature stays selected.
 2. Start a uniquely named signature, enter HTML with accented characters and inline styling, assign it to one account, and check its preview. Save while Mail is running to exercise the confirmation and restart.
 3. In Mail, select the assigned account in Signatures settings and locate the temporary signature. Modify its HTML in Signet, save, and confirm the changed preview in Mail.
 4. Delete the temporary signature from Signet, then confirm that it is absent from Mail and that the previous signatures and assignments are still present. Confirm that Mail reopened and that `~/Library/Application Support/Signet/Backups` has a new snapshot for each write.
